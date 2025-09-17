@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Heat Exchanger Design</title>
+    <style>
+        body { font-family: Arial, sans-serif; margin: 2em; }
+        .container { max-width: 800px; margin: auto; padding: 20px; border: 1px solid #ccc; border-radius: 8px; }
+        .fluid-section { border-bottom: 1px solid #eee; margin-bottom: 20px; padding-bottom: 20px; }
+        label { display: block; margin-top: 10px; font-weight: bold; }
+        input[type="text"] { width: 100%; padding: 8px; margin-top: 5px; box-sizing: border-box; }
+        button { padding: 10px 20px; margin-top: 20px; background-color: #007BFF; color: white; border: none; border-radius: 5px; cursor: pointer; }
+        #results-table { width: 100%; border-collapse: collapse; margin-top: 20px; }
+        #results-table th, #results-table td { border: 1px solid #ddd; padding: 8px; text-align: left; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h2>Heat Exchanger Design Calculator</h2>
+        <form id="design-form">
+            <p>Choose calculation mode:</p>
+            <div>
+                <input type="radio" id="mode_temp" name="mode" value="temp" checked>
+                <label for="mode_temp">Calculate Heat Duty (Q)</label>
+            </div>
+            <div>
+                <input type="radio" id="mode_q" name="mode" value="q">
+                <label for="mode_q">Calculate Unknown Temperature</label>
+            </div>
+            <br>
+            <div class="fluid-section">
+                <h3>Hot Fluid</h3>
+                <label for="hot_temp_in">Inlet Temperature (°C):</label>
+                <input type="text" id="hot_temp_in" name="hot_temp_in" required>
+                <label for="hot_temp_out">Outlet Temperature (°C):</label>
+                <input type="text" id="hot_temp_out" name="hot_temp_out" class="temp-input">
+                <label for="hot_flow">Flow Rate (kg/s):</label>
+                <input type="text" id="hot_flow" name="hot_flow" required>
+                <label for="hot_cp">Specific Heat ($C_p$) (kJ/kg·°C):</label>
+                <input type="text" id="hot_cp" name="hot_cp" required>
+            </div>
+            
+            <div class="fluid-section">
+                <h3>Cold Fluid</h3>
+                <label for="cold_temp_in">Inlet Temperature (°C):</label>
+                <input type="text" id="cold_temp_in" name="cold_temp_in" required>
+                <label for="cold_temp_out">Outlet Temperature (°C):</label>
+                <input type="text" id="cold_temp_out" name="cold_temp_out" class="temp-input">
+                <label for="cold_flow">Flow Rate (kg/s):</label>
+                <input type="text" id="cold_flow" name="cold_flow" required>
+                <label for="cold_cp">Specific Heat ($C_p$) (kJ/kg·°C):</label>
+                <input type="text" id="cold_cp" name="cold_cp" required>
+            </div>
+            
+            <div class="fluid-section" id="heat-duty-section" style="display: none;">
+                <h3>Heat Duty</h3>
+                <label for="heat_duty_q">Heat Duty ($Q$) (kW):</label>
+                <input type="text" id="heat_duty_q" name="heat_duty_q">
+            </div>
+
+            <button type="submit">Calculate</button>
+        </form>
+
+        <div id="results">
+            </div>
+    </div>
+    
+    <script>
+        const modeTemp = document.getElementById('mode_temp');
+        const modeQ = document.getElementById('mode_q');
+        const heatDutySection = document.getElementById('heat-duty-section');
+        const hotTempOut = document.getElementById('hot_temp_out');
+        const coldTempOut = document.getElementById('cold_temp_out');
+        const qInput = document.getElementById('heat_duty_q');
+
+        function toggleInputs() {
+            if (modeTemp.checked) {
+                hotTempOut.required = true;
+                coldTempOut.required = true;
+                qInput.required = false;
+                heatDutySection.style.display = 'none';
+            } else if (modeQ.checked) {
+                hotTempOut.required = false;
+                coldTempOut.required = false;
+                qInput.required = true;
+                heatDutySection.style.display = 'block';
+            }
+        }
+
+        modeTemp.addEventListener('change', toggleInputs);
+        modeQ.addEventListener('change', toggleInputs);
+        toggleInputs(); // Initial setup
+
+        document.getElementById('design-form').addEventListener('submit', function(event) {
+            event.preventDefault();
+
+            const form = event.target;
+            const formData = new FormData(form);
+            const data = Object.fromEntries(formData.entries());
+
+            // Send data to the Flask backend
+            fetch('/calculate', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/x-www-form-urlencoded',
+                },
+                body: new URLSearchParams(data).toString()
+            })
+            .then(response => response.json())
+            .then(result => {
+                const resultsDiv = document.getElementById('results');
+                resultsDiv.innerHTML = ''; // Clear previous results
+
+                if (result.error) {
+                    resultsDiv.innerHTML = `<p style="color: red;">Error: ${result.error}</p>`;
+                    return;
+                }
+
+                const table = document.createElement('table');
+                table.id = 'results-table';
+                
+                const header = table.createTHead();
+                const headerRow = header.insertRow();
+                const headers = ['Parameter', 'Value'];
+                headers.forEach(text => {
+                    const th = document.createElement('th');
+                    th.textContent = text;
+                    headerRow.appendChild(th);
+                });
+
+                const body = table.createTBody();
+
+                // Add rows for each result with units
+                const rowData = [
+                    { name: 'Heat Duty', value: `${result.heat_duty} kW` },
+                    { name: 'Required Area', value: `${result.required_area} m²` },
+                    { name: 'Hot Side Pressure Drop', value: `${result.hot_pressure_drop} kPa` },
+                    { name: 'Cold Side Pressure Drop', value: `${result.cold_pressure_drop} kPa` },
+                    { name: 'Suggested TEMA Type', value: result.tema_suggestion }
+                ];
+
+                // Add calculated temperature if applicable
+                if (result.calculated_temp !== undefined) {
+                    rowData.push({ name: 'Calculated Temperature', value: `${result.calculated_temp} °C` });
+                }
+                
+                rowData.forEach(item => {
+                    const row = body.insertRow();
+                    const cell1 = row.insertCell(0);
+                    const cell2 = row.insertCell(1);
+                    cell1.textContent = item.name;
+                    cell2.textContent = item.value;
+                });
+
+                resultsDiv.appendChild(table);
+            })
+            .catch(error => {
+                console.error('Error:', error);
+                document.getElementById('results').innerHTML = `<p style="color: red;">An error occurred while fetching the results.</p>`;
+            });
+        });
+    </script>
+</body>
+</html>
